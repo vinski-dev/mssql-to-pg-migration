@@ -1,0 +1,129 @@
+name: SQL Server to PostgreSQL 16 Parity Gate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  MSSQL_SERVER: localhost,1433
+  MSSQL_DB: SalesOps_Legacy
+  MSSQL_USER: sa
+  MSSQL_PASSWORD: CiStrongPassword123!
+  PG_HOST: localhost
+  PG_PORT: 5432
+  PG_DB: salesops_pg
+  PG_USER: postgres
+  PG_PASSWORD: ci_postgres_password
+  PGPASSWORD: ci_postgres_password
+
+jobs:
+  lint:
+    name: Lint Python (Ruff) & PostgreSQL SQL (SQLFluff)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Ruff and SQLFluff
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff sqlfluff
+
+      - name: Run Ruff on Python scripts
+        run: |
+          ruff check 03_data_load/ 05_validation/
+
+      - name: Run SQLFluff (postgres dialect) on DDL, Sequences & Programmability
+        run: |
+          sqlfluff lint --dialect postgres 02_pg_ddl/ 03_data_load/02_reset_sequences.sql 04_pg_programmability/
+
+  parity-validation:
+    name: Run 6-Gate Cross-Engine Parity Suite
+    needs: [lint]
+    runs-on: ubuntu-latest
+
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: CiStrongPassword123!
+          MSSQL_PID: "Developer"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P CiStrongPassword123! -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Microsoft ODBC Driver 18 & PostgreSQL Client
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 mssql-tools18 unixodbc-dev postgresql-client
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Seed Source Database (SalesOps_Legacy) in SQL Server
+        run: |
+          /opt/mssql-tools18/bin/sqlcmd -S "$MSSQL_SERVER" -U "$MSSQL_USER" -P "$MSSQL_PASSWORD" -C -b -i 01_source_extract/salesops_legacy.sql
+
+      - name: Create Target Database & Apply PostgreSQL 16 DDL
+        run: |
+          psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$PG_DB\";"
+          psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -f 02_pg_ddl/01_salesops_tables.sql
+
+      - name: Stream Data & Synchronize IDENTITY Sequences
+        run: |
+          python 03_data_load/load_via_python.py
+          psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -f 03_data_load/02_reset_sequences.sql
+
+      - name: Deploy Triggers & PL/pgSQL Routines
+        run: |
+          for file in 04_pg_programmability/*.sql; do
+            echo "Applying $file..."
+            psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -f "$file"
+          done
+
+      - name: Execute 6-Gate Parity Validation Suite
+        run: |
+          python 05_validation/validate_salesops_parity.py

@@ -1,0 +1,33 @@
+LOAD DATABASE
+     FROM mssql://{{MSSQL_USER}}:{{MSSQL_PASSWORD}}@{{MSSQL_SERVER}}/{{MSSQL_DB}}
+     INTO postgresql://{{PG_USER}}:{{PG_PASSWORD}}@{{PG_HOST}}:{{PG_PORT}}/{{PG_DB}}
+
+ WITH include drop,
+      create no tables,
+      create no indexes,
+      reset no sequences,
+      disable triggers,
+      workers = 4,
+      concurrency = 1,
+      batch rows = 10000
+
+  SET PostgreSQL PARAMETERS
+      maintenance_work_mem to '128MB',
+      work_mem to '16MB'
+
+ CAST type uniqueidentifier to uuid drop default using sql-server-uniqueidentifier-to-uuid,
+      type datetime2 to timestamptz drop default,
+      type money to numeric drop default,
+      column Sales.Customers.Email to citext drop default
+
+INCLUDING ONLY TABLE NAMES MATCHING 'Customers', 'Orders', 'OrderStatusLog'
+    IN SCHEMA 'Sales', 'Audit'
+
+EXCLUDING TABLE NAMES MATCHING 'sysdiagrams'
+
+BEFORE LOAD DO
+    $$ SET session_replication_role = 'replica'; $$,
+    $$ TRUNCATE TABLE audit.order_status_log, sales.orders, sales.customers RESTART IDENTITY CASCADE; $$
+
+AFTER LOAD DO
+    $$ SET session_replication_role = 'origin'; $$;
