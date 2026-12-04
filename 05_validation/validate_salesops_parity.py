@@ -1,9 +1,10 @@
 import os
 import re
 from decimal import Decimal
+
 import pandas as pd
-import pyodbc
 import psycopg
+import pyodbc
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -57,7 +58,10 @@ def to_snake_case(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
 
 
-def normalize_df(df: pd.DataFrame, ignore_cols: set[str] | None = None) -> pd.DataFrame:
+def normalize_df(
+    df: pd.DataFrame,
+    ignore_cols: set[str] | None = None,
+) -> pd.DataFrame:
     """Normalize column names, Decimal types, and timestamps for cross-engine comparison."""
     df = df.copy()
     df.columns = [to_snake_case(col) for col in df.columns]
@@ -74,7 +78,10 @@ def normalize_df(df: pd.DataFrame, ignore_cols: set[str] | None = None) -> pd.Da
     return df.reset_index(drop=True)
 
 
-def check_row_counts(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection) -> bool:
+def check_row_counts(
+    mssql_conn: pyodbc.Connection,
+    pg_conn: psycopg.Connection,
+) -> bool:
     print("=== 1. Table Row Count Parity ===")
     all_passed = True
     rows = []
@@ -107,7 +114,10 @@ def check_row_counts(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection)
     return all_passed
 
 
-def check_usp_place_order_valid(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection) -> bool:
+def check_usp_place_order_valid(
+    mssql_conn: pyodbc.Connection,
+    pg_conn: psycopg.Connection,
+) -> bool:
     print("=== 2. Routine Output Parity: usp_place_order (Valid Order) ===")
     customer_id = 1
     sub_total = Decimal("1250.50")
@@ -115,7 +125,8 @@ def check_usp_place_order_valid(mssql_conn: pyodbc.Connection, pg_conn: psycopg.
     try:
         with mssql_conn.cursor() as ms_cur:
             ms_cur.execute(
-                "SET NOCOUNT ON; EXEC [Sales].[usp_PlaceOrder] @CustomerID = ?, @SubTotal = ?;",
+                "SET NOCOUNT ON; "
+                "EXEC [Sales].[usp_PlaceOrder] @CustomerID = ?, @SubTotal = ?;",
                 (customer_id, sub_total),
             )
             ms_cols = [desc[0] for desc in ms_cur.description]
@@ -147,11 +158,19 @@ def check_usp_place_order_valid(mssql_conn: pyodbc.Connection, pg_conn: psycopg.
         pg_conn.rollback()
 
 
-def check_usp_place_order_errors(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection) -> bool:
+def check_usp_place_order_errors(
+    mssql_conn: pyodbc.Connection,
+    pg_conn: psycopg.Connection,
+) -> bool:
     print("=== 3. Routine Error Parity: usp_place_order (Negative Cases) ===")
     test_cases = [
         ("Non-existent customer", 9999, Decimal("100.00"), "Customer does not exist."),
-        ("Credit limit exceeded", 2, Decimal("9999.00"), "Order exceeds customer credit limit."),
+        (
+            "Credit limit exceeded",
+            2,
+            Decimal("9999.00"),
+            "Order exceeds customer credit limit.",
+        ),
     ]
     all_passed = True
 
@@ -162,7 +181,8 @@ def check_usp_place_order_errors(mssql_conn: pyodbc.Connection, pg_conn: psycopg
         try:
             with mssql_conn.cursor() as ms_cur:
                 ms_cur.execute(
-                    "SET NOCOUNT ON; EXEC [Sales].[usp_PlaceOrder] @CustomerID = ?, @SubTotal = ?;",
+                    "SET NOCOUNT ON; "
+                    "EXEC [Sales].[usp_PlaceOrder] @CustomerID = ?, @SubTotal = ?;",
                     (cust_id, amount),
                 )
         except pyodbc.Error as exc:
@@ -172,7 +192,10 @@ def check_usp_place_order_errors(mssql_conn: pyodbc.Connection, pg_conn: psycopg
 
         try:
             with pg_conn.cursor() as pg_cur:
-                pg_cur.execute("SELECT * FROM sales.usp_place_order(%s, %s);", (cust_id, amount))
+                pg_cur.execute(
+                    "SELECT * FROM sales.usp_place_order(%s, %s);",
+                    (cust_id, amount),
+                )
         except psycopg.Error as exc:
             pg_err = str(exc)
         finally:
@@ -187,7 +210,10 @@ def check_usp_place_order_errors(mssql_conn: pyodbc.Connection, pg_conn: psycopg
     return all_passed
 
 
-def check_trigger_status_audit(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection) -> bool:
+def check_trigger_status_audit(
+    mssql_conn: pyodbc.Connection,
+    pg_conn: psycopg.Connection,
+) -> bool:
     print("=== 4. DML Trigger Parity: trg_orders_status_audit ===")
     target_order_id = 1000
 
@@ -230,7 +256,10 @@ def check_trigger_status_audit(mssql_conn: pyodbc.Connection, pg_conn: psycopg.C
         pg_norm = normalize_df(pg_df, ignore_cols={"log_id", "changed_at"})
 
         if len(pg_norm) != 1:
-            print(f"FAIL: Expected exactly 1 audit row after status change + no-op update, got {len(pg_norm)}\n")
+            print(
+                "FAIL: Expected exactly 1 audit row after status change + no-op update, "
+                f"got {len(pg_norm)}\n"
+            )
             return False
 
         pd.testing.assert_frame_equal(ms_norm, pg_norm, check_dtype=False)
@@ -246,7 +275,10 @@ def check_trigger_status_audit(mssql_conn: pyodbc.Connection, pg_conn: psycopg.C
         pg_conn.rollback()
 
 
-def check_case_insensitive_email_uniqueness(mssql_conn: pyodbc.Connection, pg_conn: psycopg.Connection) -> bool:
+def check_case_insensitive_email_uniqueness(
+    mssql_conn: pyodbc.Connection,
+    pg_conn: psycopg.Connection,
+) -> bool:
     print("=== 5. Collation Parity: Case-Insensitive Email Uniqueness (CITEXT) ===")
     uppercase_email = "MARIA@EXAMPLE.COM"
     ms_rejected = False
@@ -266,7 +298,11 @@ def check_case_insensitive_email_uniqueness(mssql_conn: pyodbc.Connection, pg_co
         )
         pg_lookup = pg_cur.fetchone()
 
-    lookup_match = (ms_lookup is not None) and (pg_lookup is not None) and (tuple(ms_lookup) == pg_lookup)
+    lookup_match = (
+        (ms_lookup is not None)
+        and (pg_lookup is not None)
+        and (tuple(ms_lookup) == pg_lookup)
+    )
 
     # 2. Verify duplicate-case insert raises unique constraint violation on both engines
     try:
@@ -294,7 +330,8 @@ def check_case_insensitive_email_uniqueness(mssql_conn: pyodbc.Connection, pg_co
     passed = lookup_match and ms_rejected and pg_rejected
     print(
         f"[{'PASS' if passed else 'FAIL'}] Case-insensitive lookup={lookup_match}, "
-        f"MSSQL duplicate rejected={ms_rejected}, PG CITEXT duplicate rejected={pg_rejected}\n"
+        f"MSSQL duplicate rejected={ms_rejected}, "
+        f"PG CITEXT duplicate rejected={pg_rejected}\n"
     )
     return passed
 
