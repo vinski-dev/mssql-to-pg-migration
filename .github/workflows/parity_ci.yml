@@ -93,10 +93,34 @@ jobs:
 
       - name: Install Microsoft ODBC Driver 18 & PostgreSQL Client
         run: |
-          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
+          # Download Microsoft signing key
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+            -o /tmp/microsoft.asc
+
+          # Install key in non-interactive mode
+          sudo install -d -m 0755 /usr/share/keyrings
+
+          sudo gpg --batch --yes --dearmor \
+            --output /usr/share/keyrings/microsoft-prod.gpg \
+            /tmp/microsoft.asc
+
+          sudo chmod 644 /usr/share/keyrings/microsoft-prod.gpg
+
+          # Configure Microsoft package repository
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list \
+            | sudo tee /etc/apt/sources.list.d/mssql-release.list
+
+          # Install dependencies
           sudo apt-get update
-          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 mssql-tools18 unixodbc-dev postgresql-client
+
+          sudo ACCEPT_EULA=Y apt-get install -y \
+            msodbcsql18 \
+            mssql-tools18 \
+            unixodbc-dev \
+            postgresql-client
+
+          # Clean up
+          rm /tmp/microsoft.asc
 
       - name: Install Python dependencies
         run: |
