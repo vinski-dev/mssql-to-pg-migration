@@ -1,7 +1,7 @@
 import os
 
-import pyodbc
 import psycopg
+import pyodbc
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -70,32 +70,30 @@ try:
             rows = [tuple(r) for r in ms_cur.fetchall()]
 
             pg_cols = ", ".join(
-                (
-                    [
-                        "customer_id",
-                        "customer_uuid",
-                        "full_name",
-                        "email",
-                        "credit_limit",
-                        "created_at",
-                    ]
-                    if pg_t == "customers"
-                    else [
-                        "order_id",
-                        "customer_id",
-                        "order_date",
-                        "sub_total",
-                        "status",
-                    ]
-                    if pg_t == "orders"
-                    else [
-                        "log_id",
-                        "order_id",
-                        "old_status",
-                        "new_status",
-                        "changed_at",
-                    ]
-                )
+                [
+                    "customer_id",
+                    "customer_uuid",
+                    "full_name",
+                    "email",
+                    "credit_limit",
+                    "created_at",
+                ]
+                if pg_t == "customers"
+                else [
+                    "order_id",
+                    "customer_id",
+                    "order_date",
+                    "sub_total",
+                    "status",
+                ]
+                if pg_t == "orders"
+                else [
+                    "log_id",
+                    "order_id",
+                    "old_status",
+                    "new_status",
+                    "changed_at",
+                ]
             )
             placeholders = ", ".join(["%s"] * len(cols))
             pg_cur.execute(
